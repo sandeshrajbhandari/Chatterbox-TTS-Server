@@ -33,8 +33,8 @@ except ImportError:
     SUPPORTED_LANGUAGES = {}
     MULTILINGUAL_AVAILABLE = False
 
-# Import the singleton config_manager
-from config import config_manager
+# Import the singleton config_manager and model cache path
+from config import config_manager, get_model_cache_path
 
 logger = logging.getLogger(__name__)
 
@@ -163,18 +163,18 @@ def _get_model_class(selector: str) -> tuple:
     selector_normalized = selector.lower().strip()
     model_type = MODEL_SELECTOR_MAP.get(selector_normalized)
 
-    if model_type == "turbo":
-        if not TURBO_AVAILABLE:
-            raise ImportError(
-                f"Model selector '{selector}' requires ChatterboxTurboTTS, "
-                f"but it is not available in the installed chatterbox package. "
-                f"Please update the chatterbox-tts package to the latest version, "
-                f"or use 'chatterbox' to select the original model."
-            )
-        logger.info(
-            f"Model selector '{selector}' resolved to Turbo model (ChatterboxTurboTTS)"
-        )
-        return ChatterboxTurboTTS, "turbo"
+    # if model_type == "turbo":
+    #     if not TURBO_AVAILABLE:
+    #         raise ImportError(
+    #             f"Model selector '{selector}' requires ChatterboxTurboTTS, "
+    #             f"but it is not available in the installed chatterbox package. "
+    #             f"Please update the chatterbox-tts package to the latest version, "
+    #             f"or use 'chatterbox' to select the original model."
+    #         )
+    #     logger.info(
+    #         f"Model selector '{selector}' resolved to Turbo model (ChatterboxTurboTTS)"
+    #     )
+    #     return ChatterboxTurboTTS, "turbo"
 
     if model_type == "multilingual":
         if not MULTILINGUAL_AVAILABLE:
@@ -235,8 +235,9 @@ def get_model_info() -> dict:
 def load_model() -> bool:
     """
     Loads the TTS model.
-    This version directly attempts to load from the Hugging Face repository (or its cache)
-    using `from_pretrained`, bypassing the local `paths.model_cache` directory.
+    Loads from the Hugging Face repository (or cache) using `from_pretrained`.
+    When the model class supports it, uses `paths.model_cache` so downloads and
+    pre-downloaded files from download_model.py are used.
     Updates global variables `chatterbox_model`, `MODEL_LOADED`, and `model_device`.
 
     Returns:
@@ -326,8 +327,18 @@ def load_model() -> bool:
                     f"Turbo model supports paralinguistic tags: {TURBO_PARALINGUISTIC_TAGS}"
                 )
 
-            # Load the model using from_pretrained - handles HuggingFace downloads automatically
-            chatterbox_model = model_class.from_pretrained(device=model_device)
+            # Load the model using from_pretrained - use paths.model_cache when supported
+            model_cache_path = get_model_cache_path()
+            try:
+                chatterbox_model = model_class.from_pretrained(
+                    device=model_device, cache_dir=model_cache_path
+                )
+            except TypeError:
+                # Model class (e.g. some Turbo versions) may not accept cache_dir
+                logger.info(
+                    "Model class does not accept cache_dir; using default Hugging Face cache."
+                )
+                chatterbox_model = model_class.from_pretrained(device=model_device)
 
             # Store model metadata
             loaded_model_type = model_type
